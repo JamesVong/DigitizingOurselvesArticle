@@ -1,0 +1,267 @@
+**Digitizing Ourselves**
+
+"I desire to dream of Wu and Yue, and fly across the Mirror Lake under the moon in a single night."
+
+Legend has it that in traditional culture, when a child turns one month old, a ceremony called "Zhuazhou" (grasping the week) is held. In this ceremony, parents place various objects representing different professions or future paths in front of the child. The child is guided to grab these items, and the adults predict the child's personality, interests, or future career based on what they choose. This is mostly a fun traditional ritual and does not constitute scientific advice.
+
+About a year and a half ago, my supervisor asked me to choose one of three directions for my graduation project. This was essentially the same as "Zhuazhou." To me, those three directions were no different than the circle of objects surrounding a one-year-old. I chose Head Avatar reconstruction at the time, and later explored some other tasks. Now, on an afternoon just before starting my job—and while the lab server happens to be down—I want to sort through some of the work I’ve reviewed previously.
+
+Even though work regarding avatars is only a very narrow sub-topic within computer vision and graphics, clarifying it is not easy. Limited by the scope of my own exploration, this blog will likely only focus on works from 2020 to 2025. Broadly speaking, I want to divide them into two major categories: **Prior-free** and **Prior-guided**. Then, I will cut through them from the perspective of Reconstruction to Generation, interweaving content regarding heads and bodies. Here, "Reconstruction" practically means "Novel View/Pose Synthesis," as I haven't dabbled much in geometric reconstruction.
+
+### Prior-free
+
+The distinction here regarding "prior" is whether the work utilizes strong pre-trained models (DinoV2, Sapiens, CLIP, GPT, Stable Diffusion, etc.). In the prior-free case, the entire work operates under the classical machine learning paradigm: collect data, initialize model, train model, evaluate model, etc. Therefore, it is not distinguished by the use of geometric priors like SMPL-X or FLAME.
+
+#### Reconstruction
+
+In the reconstruction section, our effort is to construct a parameterized function $\mathcal{F}_{\theta}(\cdot)$ representing 3D information, and then obtain a 2D image $I=\Pi[\mathcal{F}_{\theta}]$ based on a projection transformation $\Pi$. The parameterized function can take many forms, such as NeRF, SDF, Occupancy field, 3DGS, etc.
+
+**Head**
+
+Let's take reconstructing a human head from a monocular video as an example. For a monocular video, one can first use a face tracker to obtain FLAME coefficients and other information for each frame, subsequently obtaining the FLAME mesh. This face tracker might be a feed-forward neural network (DECA, EMOCA) or an optimization-based tracker (metrical-tracker, VHAP).
+
+*Neural Head Avatar* (CVPR 2022) takes a relatively direct approach, using an MLP to directly predict the color and offsets of points on the FLAME mesh, and then directly rasterizing them:
+
+https://zjwfufu.github.io/images/avatar/avatar_1.png
+
+While this is intuitive, because the representation is still a mesh, distinct ice-sheet-like structures can be seen in details like hair strands. For NeRF-based works, relying on backward-mapping volume rendering, leveraging FLAME's geometric information requires special designs. Of course, one can also forgo special designs; for instance, *NerFace* (CVPR 2021) simply treats the tracked coefficients as a condition to train the radiance field:
+
+https://zjwfufu.github.io/images/avatar/avatar_4.png
+
+Some works, such as *INSTA* (CVPR 2023), perform ray-casting in the canonical space. The expression is simultaneously used as input to the MLP, allowing the resolution of different colors under different expressions, achieving a dynamic effect.
+
+https://zjwfufu.github.io/images/avatar/avatar_2.png
+
+The assumption here is that during face tracking, the head does not rotate; rather, the camera moves. This is acceptable for heads but limited for bodies. A more intuitive approach is to perform ray-casting in deformation space—that is, on the mesh under ordinary expressions and poses in the dataset. After hitting the surface, one solves for which point in the canonical space corresponds to the hit point, predicts the attributes of the solved coordinate using an MLP, and finally performs volume rendering. *IMAvatar* (CVPR 2022) is designed around this point:
+
+https://zjwfufu.github.io/images/avatar/avatar_3.png
+
+This work deals with an implicit field representing the mesh explored previously by the authors, so it is quite complex. If using a FLAME explicit mesh, one can simply perform the inverse process of Linear Blend Skinning (LBS). For example, *BakedAvatar* (ToG 2023) constructs a series of isosurfaces based on this and bakes them all into a mesh. It is a very systematic work with cool effects.
+
+3DGS (3D Gaussian Splatting), with its forward-mapping rendering, has natural advantages in expressing digital humans because we can naturally define 3DGS on the mesh, allowing Gaussian spheres to move freely as the mesh is driven.
+
+> It is worth noting that before 3DGS became popular, there were already works using points to model heads, such as *PointAvatar* (CVPR 2023) and *NPVA* (SigAsia 2023).
+
+There are many ways to define Gaussian spheres bound to a mesh, such as *FlashAvatar* (CVPR 2024) based on UV coordinates, and *GaussianAvatars* (CVPR 2024) based on local coordinate systems on face patches. Some works, for their own purposes, might impose special constraints on the Gaussian spheres, such as binding them to the mesh surface or forcing them to be spherical or disc-shaped. Regardless, most define the rotation attribute of the Gaussian sphere as a Secondary Rotation—rotation relative to the triangle patch it resides on. This is largely necessary. This transformation can be calculated based on edge lengths for the normal direction and then a perpendicular axis based on an edge direction.
+
+> If normal maps are involved, a special transformation is needed. This transformation considers vertex coordinates in UV space, known as TBN (tangent-bitangent-normal) transformation. Simply put, it unfolds the perturbation normal like a texture map into 3D space. Without this, the normal map will be misaligned.
+
+Some more detailed works make the scale of the Gaussian sphere proportional to attributes of the triangle patch (like area or edge length). Specifically, *SurFhead* (ICLR 2025) proposed a special strategy for stretching Gaussian sphere scales.
+
+https://zjwfufu.github.io/images/avatar/avatar_5.png
+
+This modeling method is essentially the standard solution for reconstructing heads from monocular video. Subsequent works can only further explore the boundaries of this task. For example, *Gaussian Head & Shoulders* (ICLR 2025) explored integrating the shoulder part during reconstruction (a task that is subtly difficult). *FATE* (CVPR 2025) attempts to use pre-trained model priors to complete missing side and back views in head reconstruction. *HRAvatar* (CVPR 2025) applies a pre-trained albedo estimation model to realize relightable heads from monocular video.
+
+A characteristic of reconstructing heads from monocular video is that datasets are very easy to obtain—videos recorded with cameras, smartphones, or even internet speeches can be used for fitting. However, there is a fundamental problem: in monocular video, the estimated shape and expression are coupled, and the FLAME template struggles to fit the details of specific subjects.
+
+This involves the "personalized blendshape" problem: while optimizing pre-processed expression and pose coefficients during training, the corresponding blendshapes also need adjustment. The simplest method is to make FLAME's blendshapes learnable. *GaussianBlendshape* (Siggraph 2024) further generalizes other attributes of Gaussian spheres into blendshapes, and their subsequent work *RGBAvatar* (CVPR 2025) achieves very cool high-quality real-time reconstruction. In the NeRF era, *NeRFBlendshape* (ToG 2022) was based on similar ideas. The angle of these methods is to substitute traditional blendshapes with an optimized new blendshape under given driving signals (e.g., ARKit blendshape coefficients, FLAME coefficients), thereby achieving better results. However, results from monocular videos often exhibit artifacts under new expressions and poses—needle-like artifacts in 3DGS representations. Also, due to "personalized blendshapes," heads trained under monocular video conditions are prone to flaws during cross-reenactment.
+
+When the data source is a multi-view dataset captured by professional equipment, the improved quality allows for more methods to enhance rendering quality. For instance, *Gaussian Head Avatar* (CVPR 2024) and *NPGA* (SigAsia 2024) pass the 3DGS rendering results through a screen-space CNN to expand resolution and supplement details:
+
+https://zjwfufu.github.io/images/avatar/avatar_6.png
+
+Since the entire network serves only one ID, the effect can be excellent. Another method uses Attribute Maps to represent Gaussian attributes, similar to Texture Maps for meshes, such as *RGCA* (CVPR 2024):
+
+https://zjwfufu.github.io/images/avatar/avatar_7.png
+
+Using attribute maps allows unordered Gaussian point clouds to be structured. However, this structuring comes at a cost. Since the resolution/detail level of the entire attribute map is fixed via network output, increasing global size is necessary to represent certain details, using more Gaussian points. For example, the attribute map size in RGCA is $1024\times1024$, representing nearly a million Gaussian points. The authors re-did the UV layout to fully cover the UV space, further improving efficiency.
+
+**Body**
+
+In the human body domain, the development trajectory is similar. However, due to the more complex pose space and topology of the human body, the inclusion of neural networks became somewhat inevitable. Since the rise of 3DGS, there have been quite a few works reconstructing bodies from monocular video. They successively combine 3DGS with previous designs (multi-resolution hash storage features, UV unfolded maps). Examples include *HUGS* (CVPR 2024), *GaussianAvatar*, and *ASH*.
+
+https://zjwfufu.github.io/images/avatar/avatar_11.png
+
+However, the quality of bodies from monocular video is indeed not high enough, often showing severe artifacts in new pose sequences. Some works tend to add very complex regularization terms during reconstruction, such as *ExAvatar* (ECCV 2024):
+
+https://zjwfufu.github.io/images/avatar/avatar_13.png
+
+Doing so ensures the results remain as reasonable as possible under new views and poses, but it also makes the Gaussians practically very close to a mesh texture.
+
+Very high-quality datasets, such as *ActorHQ* and some captured multi-view datasets, bring better visual effects. The most influential among them is *Animatable Gaussians* (CVPR 2024):
+
+https://zjwfufu.github.io/images/avatar/avatar_12.png
+
+Animatable Gaussians first fits an SDF from multi-view images close to an A-pose to get a mesh. Then, it diffuses SMPL-X lbs weights to this SDF-derived template. This learned template naturally possesses some clothing structure. A clever operation involves constructing a "Pose-dependent Map," mapping the color of points projected from front and back in A-pose to this map after LBS. Then, a view-modulated StyleUNet transfers this pose-dependent input map into a Gaussian attribute map. This Gaussian attribute map is also front-back based, so it can be pasted back directly without complex UV mapping. Since the weights of this clothed parameterized template are inherited from SMPL-X, it can be driven directly. The pose-dependent input source and camera position modulation allow the avatar to fit the highlights, wrinkles, and their dynamic changes in the dataset very well.
+
+Recently, a work at CVPR 2025, *TaoAvatar*, further performed many engineering optimizations on Animatable Gaussians and deployed it to the Apple Vision Pro. I was fortunate enough to experience it once, and the effect felt very good; the "electronic girlfriend" project may have taken a step forward.
+
+https://zjwfufu.github.io/images/avatar/avatar_28.png
+
+Meta has further extended the human body to multi-view video datasets. their *relightable-full-body-gaussian-avatar* (2025) built a capture dome with 512 cameras and 1024 controllable light sources, sparing no expense. Its modeling method is the same as the earlier RGCA.
+
+https://zjwfufu.github.io/images/avatar/avatar_31.png
+
+Overall, the biggest factor influencing human body reconstruction is the dataset. The finer the capture, the better the reconstruction effect.
+
+#### Generation
+
+For the generalized generation problem, it involves decomposing the marginal distribution of data $x$ into the integration of conditional probability $p(x|z)$ and prior probability $p(z)$ over $z$:
+
+$$
+p\left( x \right) =\int{p\left( x|z \right) p\left( z \right) \mathrm{d}z}
+$$
+
+Generally, $z\sim p(z)$ is usually a Gaussian prior. But for digital avatar tasks, due to the format of the datasets, $z$ can be a more "structured" variable, because capture methods mainly rely on expensive multi-view cameras and light fields:
+
+https://zjwfufu.github.io/images/avatar/avatar_10.png
+
+For example, the latent distribution $z$ can be expressed as identity encoding $z_{\mathrm{id}}$, camera encoding $z_{\mathrm{c}}$, expression (head) or shape (body) encoding $z_{\mathrm{e}}$, and pose encoding $z_{\mathrm{p}}$. We can naturally assume that the camera encoding $z_{\mathrm{c}}$ is independent of identity, expression (shape), and pose; and that expression (shape) $z_{\mathrm{e}}$ and pose $z_{\mathrm{p}}$ are independent given identity $z_{\mathrm{id}}$. This assumption is natural because the shooting angle is indeed unrelated to the subject and their state, the same person may indeed have certain preferences for expressions and poses, and the camera encoding $z_{c}$ is relatively simple for multi-view capture methods and doesn't need extra modeling. Based on this, the marginal distribution can be decomposed as:
+
+$$
+p\left( x \right) =\int{p\left( x|z_{\mathrm{id}},z_{\mathrm{c}},z_{\mathrm{e}},z_{\mathrm{p}} \right) p\left( z_{\mathrm{e}}|z_{\mathrm{id}} \right) p\left( z_{\mathrm{p}}|z_{\mathrm{id}} \right) p\left( z_{\mathrm{c}} \right) p\left( z_{\mathrm{id}} \right) \mathrm{d}z_{\mathrm{id}}\mathrm{d}z_{\mathrm{c}}\mathrm{d}z_{\mathrm{e}}\mathrm{d}z_{\mathrm{p}}}
+$$
+
+Fortunately, we don't need to calculate this distribution itself, only sample from it. How to select strategies to model and sample these latent variables is an art.
+
+> "This is art, Mr. White!" — Jesse Pinkman
+
+**Head**
+
+Many head-related works proceed on this basis. For example, *Preface* (ICCV 2023) and *MoRF* (Siggraph 2022) construct a conditional NeRF dependent only on ID to build a head prior, essentially modeling only $z_{\mathrm{id}}$ where $z_{\mathrm{id}}$ is sampled from a Gaussian distribution. This means they cannot be driven. *MoFaNeRF* (ECCV 2022) models both $z_{\mathrm{id}}$ and $z_{\mathrm{e}}$, ignoring pose, directly sampling from coefficients obtained via parametric face tensor decomposition. *HeadNeRF* (CVPR 2022) samples $z_{\mathrm{id}}$ and $z_{\mathrm{e}}$ from Gaussian distributions. *VRMM* (Siggraph 2024) uses more complex equipment to capture lighting (effectively modeling $z_{\mathrm{light}}$), achieving relighting. These works often require a large-scale multi-person multi-view dataset. Meta's series of works, because they unwrapped textures for captured data, often model $z_{\mathrm{id}}$ not as a Gaussian distribution or shape coefficients, but as position maps composed of color mappings and their average material position maps, as shown in *AVA* (Siggraph 2022):
+
+https://zjwfufu.github.io/images/avatar/avatar_8.png
+
+All these works ignore the pose $z_{\mathrm{p}}$, because learning the pose distribution in a multi-ID framework is difficult; it is better to align the faces in the dataset.
+
+With the advent of mesh-friendly representations like 3DGS, a more direct method emerged: performing direct tracking (e.g., FLAME tracking) on multi-view video datasets. This essentially samples directly for $z_{\mathrm{e}}$ and $z_{\mathrm{p}}$. For example, *HeadGAP* (3DV 2025). Since the Meta Codec Lab team's previous dataset (Ava256) already had tracked meshes and UV unwrap, it was very suitable for migration to GS representation, leading to quickly released 3DGS parameterized heads with relighting capabilities (*URAvatar*, SigAsia 2024):
+
+https://zjwfufu.github.io/images/avatar/avatar_9.png
+
+Because these datasets have high collection costs, the models trained are not quite "generative" in the typical sense. Under such structured datasets, the distribution of the entire dataset is actually quite simple. Their loss supervision is just reconstruction loss, not needing adversarial training or variational estimation. The greater utility of these models lies in providing a parameterized model to fit given single or multiple images.
+
+Considering the complex preprocessing and high acquisition costs of multi-view datasets, some works use heads rendered by CG pipelines to create head priors. Examples include *SynShot* and *GASP* (CVPR 2025). Some works focus on empowering CG pipelines, like *GauFace* (SigAsia 2024):
+
+https://zjwfufu.github.io/images/avatar/avatar_19.png
+
+Another line of work is dedicated to constructing head distributions from unstructured datasets. The most classic is *EG3D* (CVPR 2022), which estimates camera poses for face images in the FFHQ dataset, essentially estimating the complex distribution formed by $z_{\mathrm{c}},z_{\mathrm{id}},z_{\mathrm{e}},z_{\mathrm{p}}$ together. This is very complex, so it designed an ingenious GAN structure for estimation. Later, *PanoHead* (CVPR 2023) completed the side and back view effects of EG3D, partially offsetting tri-plane ambiguities while designing a complex pipeline to estimate head poses for side and back views. *SphereHead* (ECCV 2024) further improved full-head effects with deep observations and unique designs.
+
+https://zjwfufu.github.io/images/avatar/avatar_14.png
+
+PanoHead designed a tri-grid, essentially constructing several groups of tri-planes with different "depths," but this still couldn't completely eliminate mirroring artifacts with sparse supervision. In tri-plane queries, symmetric points on the other two planes always retrieve the same features, introducing natural coupling. SphereHead wrapped the feature maps output by convolution into a semicircle, a full circle, and a spherical surface, performing feature queries entirely in polar coordinates, completely eliminating possible coupling.
+
+These works generate static heads. While one can apply the *StyleGAN* trick of latent vector traversal to make them move, it is limited. Making them truly move is about how to model $z_{\mathrm{e}}$ and $z_{\mathrm{p}}$. *Next3D* (CVPR 2023) explicitly estimated FLAME meshes and eye gaze for FFHQ images, explicitly integrating the mesh into the tri-plane process—very direct.
+
+https://zjwfufu.github.io/images/avatar/avatar_15.png
+
+This allows Next3D, once trained, to indeed accept a set of pre-tracked FLAME meshes for driving. However, since it is trained on FFHQ, it doesn't specifically handle temporality or motion. *Portrait4D* (and its v2) extended this paradigm to unstructured datasets of monocular video (VFHQ). Its framework borrows from *Live3DPortrait* (ToG 2023), and the overall process is quite complex:
+
+https://zjwfufu.github.io/images/avatar/avatar_16.png
+
+Its first step trains a 3D-aware GAN implicitly driven by mesh on FFHQ to get an effective generator. Then, using FLAME coefficients tracked from VFHQ as input to the generator, it obtains a series of constructed synthetic data (the image above only shows the latter part). A core design of this framework is the two encoders $E$ for images. $E_{detail}$ is just some convolutions, while $E_{global}$ is an encoder referenced from deeplab_v3 with dilated convolutions of different sizes. Both obtain image features. Surprisingly, they can ultimately be converted by $G_T$ (designed as a ViT) into a tri-plane in canonical space.
+
+Inversion from EG3D to achieve "single-image reconstruction" has also been widely noted. Its core logic is PTI (Pivotal Tuning Inversion). For instance, a WACV 2023 work considered optimizing camera poses under PTI; *HFGI3D* (CVPR 2023) and *DualEncoder* (NeurIPS 2024) are other examples.
+
+However, these 3D-aware GAN works make a strong assumption about the pose encoding $z_{\mathrm{p}}$. Training can only be done on aligned FFHQ (otherwise results are poor). FFHQ alignment logic involves predicting face keypoints and estimating an affine transformation to "flatten" the face—intuitively, making everyone's eyes horizontal. This results in limited outcomes for the EG3D lineage.
+
+The 3D-aware GAN works mentioned above are based on NeRF. In the head domain, this has been extended to 3DGS versions, namely *GGHead* (SigAsia 2024), which includes many detailed designs to allow 3DGS to exist stably under adversarial training.
+
+https://zjwfufu.github.io/images/avatar/avatar_27.png
+
+**Body**
+
+Unfortunately for the human body, constructing such effective structured datasets is too difficult, mainly because the diversity of human bodies (clothing) is too complex. Therefore, those following the 3D-aware GAN route like EG3D for bodies also rely on a dataset similar to FFHQ—*SHHQ*.
+
+Since the human body is much more complex than the head in both geometry and material, implementations often combine many techniques. For example, separate supervision for the face when supervising body images, and designs for driving deformation (i.e., necessarily modeling $z_{\mathrm{p}}$ ). A series of relevant works includes *AG3D* and *GETAvatar* (ICCV 2023), *EVA3D* (ICLR 2023), *PrimDiffusion* (NeurIPS 2023), and *GaussianShellMaps* (CVPR 2024).
+
+https://zjwfufu.github.io/images/avatar/avatar_17.png
+
+Overall, the people generated by these works are very "model-like," and the quality is still limited. Due to the complexity of the human body, inversion/fitting is very difficult.
+
+Besides this, there are some larger-scale 3D human body datasets. Static ones include the *THuman* series; dynamic ones include *MVHumanNet* (though the images are somewhat chaotic and SMPL-X estimation seems problematic). *E3Gen* (MM 2024) attempted to train a structured generative model on THuman, but the results were not very good.
+
+However, if we relax the conditions, there are some very novel ideas, such as *GPS-Gaussian* (CVPR 2024):
+
+https://zjwfufu.github.io/images/avatar/avatar_18.png
+
+This work is novel. It first trains a human body prior on static datasets (THuman and Twindom). The prior it wants to train is actually only geometry (the depth estimation module below and the Gaussian covariance above), while the Gaussian color comes entirely from the two input views. This directly avoids the dilemma of insufficient appearance diversity in body datasets. The Gaussian positions come from direct stereo depth estimation. Of course, this method can really only do free-view rendering; driving itself still relies on the filmed person performing actions in real-time.
+
+Fundamentally, the lack of appearance diversity in collected human datasets forces people to construct generalizable models only regarding geometry. The powerful tool to solve appearance generalizability is the introduction of strong prior models discussed next.
+
+### Prior-guided
+
+The works mentioned above have largely exhausted the potential of existing datasets. Later, the emergence of large-scale pre-trained models reshaped workflows.
+
+#### Stable Diffusion
+
+The most impactful is the pre-trained text-to-image model. Combining it with Score Distillation Sampling (SDS) loss led to many works generating avatars from text. For heads, there are *HeadArtist* (Siggraph 2024) and *HeadStudio* (ECCV 2024). For bodies, *TADA* (3DV 2024), *HumanNorm* and *HumanGaussian* (CVPR 2024). The trend of these works gradually shifted to fine-tuning SD models to supervise depth, normal, semantics, etc. Examples include *DreamAvatar* (CVPR 2024), *AvatarVerse* (AAAI 2024), and *AvatarStudio*.
+
+https://zjwfufu.github.io/images/avatar/avatar_20.png
+
+However, the people generated by this paradigm are mostly famous figures appearing frequently in datasets or anime IPs, unable to generate specific personalized bodies.
+
+Some works add images as conditions, such as *TeCH* (3DV 2024), *AvatarBooth*, and *PuzzleAvatar* (SigAsia 2024). The latter two choose to personalize a booth with randomly collected images of the same ID first, then perform SDS.
+
+But relying on SDS is too slow. As the paradigm of 3D generation shifted to multi-view diffusion and subsequently to Large Reconstruction Models, avatar modeling also shifted. For example, *GAF* (CVPR 2025) fine-tunes a multi-view SD2.1 using normal maps as conditions to generate pseudo-data to assist monocular video reconstruction. *CAP4D* fine-tunes SD2.1 while adding many 3DMM-related representations as conditions, realizing a very effective deformable multi-view diffusion model. Models obtained through repeated inference can construct a multi-view dataset for training GaussianAvatars. Both works require FLAME tracking on multi-view head datasets, and the tracking process itself is already quite "labor-intensive."
+
+https://zjwfufu.github.io/images/avatar/avatar_21.png
+
+In the body domain, *AvatarPop* (ECCV 2024) and *PSHuman* (CVPR 2025)—fine-tuning on Renderpeople and THuman respectively—achieved quite good results.
+
+https://zjwfufu.github.io/images/avatar/avatar_22.png
+
+These results would have been impossible without a model possessing massive data priors like SD2.1. A key difference is that a prior like SD2.1 is very strong (thanks to scaling) and does not require images to be aligned to a normalized space like StyleGAN-based methods, greatly enhancing transferability.
+
+On another route, fine-tuning Stable Diffusion to add body and head-related priors for driving is also booming. It started with *Animate Anyone* proposing a very effective ReferenceNet framework, processing the reference image with a dual network and injecting it layer by layer into the diffusion model.
+
+https://zjwfufu.github.io/images/avatar/avatar_32.png
+
+Subsequent works like *Champ* (ECCV 2024) added SMPL-X controls on top of 2D keypoints, and the *Hallo* series did the same for head driving. These works are all based on diffusion models. There is a very special work, whose authors are very familiar with face keypoint technology. Since the head doesn't have as many hinged structures and the topology is relatively fixed, we got a diffusion-free face driving work: *LivePortrait*.
+
+It is worth mentioning that with the rise of video generation models, there are now video generation models specifically trained for digital humans, such as *OmniHuman* and *DreamActor*. These works and the "other route" works mentioned above, although not 3D, have achieved very high-quality results. One could even say that without the need for free-view rendering, 2D generation is indeed the answer (even if their inference speed is worrying).
+
+#### Universal Encoder
+
+Since the advent of large-scale image encoders, the strategy of utilizing their extracted features to aid downstream tasks has been widely adopted.
+
+In *GAGAvatar* (NeurIPS 2024), DINOv2 features are further processed and back-projected into 3D space as 3DGS features:
+
+https://zjwfufu.github.io/images/avatar/avatar_23.png
+
+Recent works adopt similar ideas. *LHM* (for bodies) and *LAM* (for heads) process massive collected datasets; after tracking, they use pre-trained encoders to turn them into features as conditions. Since *Sapiens* is an encoder pre-trained specifically on human bodies, LHM uses Sapiens to process the full body image and DINOv2 to process the head separately. *IDOL* (CVPR 2025) does the same, but without processing the face separately.
+
+https://zjwfufu.github.io/images/avatar/avatar_24.png
+
+An interesting fact is that LHM actually uses fewer Gaussian points than IDOL. This is like two sides of a coin. In LHM's design, each point's position is position-encoded and treated as a token for transformer processing, bringing a heavy computational burden but allowing each position to resolve more complex attributes. IDOL's design uses extra convolutional layers to increase the channel/resolution of transformer-processed tokens to a high degree before point sampling. While this allows sampling many points, the attribute distribution is ultimately influenced by the inductive bias of convolution.
+
+> A fact: IDOL's dataset comes from its multi-view champ fine-tuned on THuman. The authors first used advanced image generation models to draw many AI-style frontal images, then used multi-view champ to get their appearance in different views. So its dataset itself is distilled from powerful pre-trained models. However, comparing horizontally with LAM and LHM, its generalizability seems largely unrelated to training directly with these AI-generated images.
+
+*Avat3r* combines the *dust3r* encoder to directly estimate pixel-wise 3DGS. This means its dataset doesn't need complex tracking (though head images need centering) and doesn't rely on parameterized templates:
+
+https://zjwfufu.github.io/images/avatar/avatar_25.png
+
+For this to exist, Meta's Ava256 dataset has 80 camera positions, which is quite dense. Not relying on parameterized templates isn't necessarily a good thing; without explicit driving like FLAME meshes, if you want the resulting 3DGS to be driven, you need to change its learned expression variables and re-infer the whole network.
+
+The amazing thing about these works is that universal encoders actually provide generalization for many out-of-domain data. For example, for Avat3r above, a model trained only on darkroom (green-tinted) datasets can have good effects when inputting AIGC-drawn heads or even plaster sculptures. And for LHM and IDOL, this method helps achieve fitting and inversion that the previous 3D-aware GAN series for bodies could not accomplish.
+
+https://zjwfufu.github.io/images/avatar/avatar_29.png
+
+https://zjwfufu.github.io/images/avatar/avatar_30.png
+
+> "Sometimes to get things done, there is a second path." — Jackie Chan Adventures
+
+#### InstructPix2Pix
+
+InstructPix2Pix is a powerful pre-trained model that can edit images using text. Some works apply it to edit reconstructed 3D heads. The idea is straightforward, but implementation is not easy. First, due to the uncertainty of diffusion models, each edited frame will be significantly different. Second, because 3DGS is not ray-based, one cannot mix pixels before and after editing to achieve coordinated updates like in NeRF. For example, *Texttoon* (SigAsia 2024) supervises correlations between small image patches in CLIP's feature space, rather than directly in pixel space:
+
+https://zjwfufu.github.io/images/avatar/avatar_26.png
+
+*GaussianAvatarEditor* (3DV 2025) mimics Instruct-NeRF2NeRF, gradually replacing the dataset with edited images while using a discriminator for adversarial training to aid temporal consistency. *PortraitGen* (SigAsia 2024) tried more image editing models (e.g., neural style transfer, IC-Light).
+
+#### Misc
+
+Actually, there are even more prior tools available. For example, LivePortrait can be used for expression enhancement. Multi-modal large models can be used for data annotation. SAM can be used to obtain semantic information. Depth-anything gives good depth estimates. Intrinsic-anything estimates albedo. It can be said that these powerful pre-trained models have completely changed our understanding of data-driven methods. Finding suitable angles for fine-tuning can often achieve significant results with little effort.
+
+### End
+
+This review was actually quite rushed and casual, largely motivated by the fact that the server was overloaded and down.
+
+Since starting in August last year, I have been studying in the group for almost 9 months. The lab provided a very comfortable and relaxed research environment. Under my supervisor's professional guidance, I finally published an independent paper (without an asterisk). Although the problem solved wasn't that critical, it was indeed a fulfilling training experience. In the lab, every exchange with peers was incredibly beneficial. At first, desks were scarce, so I set up a long table near the camera array in the big room and squeezed in between the table and the optical bench.
+
+https://zjwfufu.github.io/images/avatar/206.jpg
+
+Back then, things were cluttered, somewhat resembling an early research institute. Later, when we got desks, it turned into discussions facing that large computer that doubled as a whiteboard. If not for those exchanges back then, I couldn't have typed out this blog in two days.
+
+These 9 months were a magical experience. Besides getting a glimpse into the digital avatar direction, there were many memorable events: a blitz trip to Shanghai to see a holographic concert; witnessing a PhD candidate remove the "candidate" title for the first time; eating so much McDonald's during Chinese New Year that I got sick of it; anxiously waiting for paper and interview results; "jungling" at China3DV; and that cyber version of "The immortal touches my head, tying my hair to receive longevity." Who knows what will happen next?
+
+https://zjwfufu.github.io/images/avatar/end.jpg
